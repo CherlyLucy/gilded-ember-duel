@@ -24,20 +24,32 @@ are zero external assets and zero network requests.
   creature would take, **Lifesteal** restores life as it deals damage,
   spells resolve on the spot (board wipes, summons, board mends), hands cap
   at eight, boards at six, and an empty deck bites with escalating fatigue.
-- **Four honest AIs** — every rival uses the same energy curve and never
-  sees your hand, but Wren holds cards back and heals, the Courtier trades
-  and times its wipes, Vex races your hero, and the King walls up behind
-  Guards. Each times board wipes and heals, chews through Guards with its
-  cheapest sufficient attacker, pops Wards cheaply, and goes for the kill
-  when it can see lethal. Its whole turn is animated play by play.
-- **Campaign + collection + daily** — beat a rival to light their candle on
-  the title screen (progress and your W/L record persist in localStorage),
-  browse all 34 cards in the collection gallery with suit filters, or take
-  the seeded **Daily Duel** — same seed and rival for everyone, all day.
+- **Four honest AIs, telegraphed** — every rival uses the same energy curve
+  and never sees your hand, but Wren holds cards back and heals, the
+  Courtier trades and times its wipes, Vex races your hero, and the King
+  walls up behind Guards. Each times board wipes and heals, chews through
+  Guards with its cheapest sufficient attacker, pops Wards cheaply, and goes
+  for the kill when it can see lethal. Its whole turn is animated play by
+  play — and during your turn the **Rival Intent** panel previews its next
+  swing from the board alone (simulated through your Guards and their Wards:
+  *FACE RUSH*, *BREAKTHROUGH ♥9 incoming*, *HELD BY YOUR GUARD*, or
+  *☠ LETHAL NEXT TURN*), with next turn's energy and unseen-card count. It
+  never peeks at the rival's hand, so planning around it is a real decision:
+  trade now, wall up, or race.
+- **Combos** — three actions in one turn (plays + attacks, counted live as
+  **COMBO ×N**) kindle **+1 energy**, once per turn, for either duellist.
+- **Campaign + relic draft + collection + daily** — beat a rival to light
+  their candle *and* **draft 1 of 3 relics** from a pool of **nine**
+  (Ember Heart +4 life, Lantern Oil 4 starting energy, Star Compass a sixth
+  opening card, Tide Chalice, Thorn Crown, Ward Locket, Cinder Banner, Moon
+  Fang, Gilded Purse), kept in localStorage and bending every duel after;
+  then face the next rival up the ladder. Browse all 34 cards or all 9
+  relics in their galleries, or take the seeded **Daily Duel** — same seed
+  and rival for everyone, all day.
 - **Readable at a glance** — big life totals, energy pips, attack/health
-  badges, cost gems, rarity gems, keyword ribbons, Ward bubbles, a fanned
-  hand with key hints, the rival's hand as card backs, and a running
-  chronicle of the duel.
+  badges, cost gems, rarity gems, keyword ribbons, Ward bubbles, the intent
+  panel, combo counter and relic chips, a fanned hand with key hints, the
+  rival's hand as card backs, and a running chronicle of the duel.
 - **Feel** — a candle-lit felt table with drifting embers, card slam/shake
   animations, floating damage numbers, synthesized flips, hits and fanfares,
   full mouse + keyboard play, and win/loss screens with duel statistics.
@@ -50,8 +62,11 @@ are zero external assets and zero network requests.
    gem is the energy cost; ⚔ is attack, ♥ is health.
 3. Click a glowing creature, then a rival creature — or the rival — to
    attack. Creatures deal damage to each other simultaneously.
-4. Press **End Turn** (`Space`/`Enter`) and watch the rival answer.
-5. Reduce the rival to 0 life before your own candles go out.
+4. Read the **Rival Intent** panel before you commit: it simulates the
+   rival's next swing through your Guards. Three actions kindle a combo.
+5. Press **End Turn** (`Space`/`Enter`) and watch the rival answer.
+6. Reduce the rival to 0 life before your own candles go out — then draft
+   1 of 3 relics (`1`–`3` or click) and face the next rival.
    `R` starts a fresh duel, `M` toggles sound, `Esc` cancels a selection.
 
 ## The card pool (34 cards, 30-card decks)
@@ -75,8 +90,11 @@ node serve.ts
 ```
 
 Plain HTML/CSS/ES modules under `game/` (`src/cards.js`, `src/rivals.js`,
-`src/engine.js`, `src/ai.js`, `src/render.js`, `src/audio.js`,
-`src/shots.js`, `src/main.js`); works offline from any static file server.
+`src/relics.js`, `src/engine.js`, `src/ai.js`, `src/render.js`,
+`src/audio.js`, `src/shots.js`, `src/main.js`); works offline from any
+static file server. The pure engine/AI/relic modules are exercised headlessly
+(full AI-vs-AI simulations against all four rivals, every relic hook, combo
+and intent cases) by the test script kept beside this entry.
 `?seed=N` reproduces a shuffle, `?rival=vex&deck=ember-rush` preselects a
 ladder rung and deck, `?view=collection` opens the gallery, and
 `?shot=start|play|win|loss&seed=1` freezes the deterministic tableaux used
