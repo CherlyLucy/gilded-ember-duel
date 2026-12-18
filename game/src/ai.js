@@ -124,3 +124,59 @@ export function takeAiTurn(game) {
   }
   return actions;
 }
+
+// Rival intent — the telegraph shown on the table during your turn. It is a
+// board-only preview, simulated honestly: every rival creature will ready
+// next turn, Guards must be chewed through first (Ward pops), and whatever
+// attackers remain swing at your hero. It never peeks at the rival's hand —
+// unseen cards are reported only as a count beside next turn's energy.
+export function rivalIntent(game) {
+  const attackers = game.ai.board.filter((c) => c.atk > 0);
+  const totalAttack = attackers.reduce((sum, c) => sum + c.atk, 0);
+  const guards = game.player.board
+    .filter((c) => hasKeyword(c, 'guard'))
+    .map((c) => ({ name: defOf(c).name, hp: c.hp, ward: c.ward }));
+  const guardCount = guards.length;
+  let faceDamage = 0;
+  let through = 0;
+  let guardHits = 0;
+  for (const attacker of attackers) {
+    const guard = guards[0];
+    if (!guard) { faceDamage += attacker.atk; through += 1; continue; }
+    guardHits += 1;
+    if (guard.ward) guard.ward = false;
+    else guard.hp -= attacker.atk;
+    if (guard.hp <= 0) guards.shift();
+  }
+  const nextEnergy = Math.min(9, game.ai.maxEnergy + (game.ai.turnsStarted >= 1 ? 1 : 0));
+  const handCount = game.ai.hand.length;
+  const unseen = `${nextEnergy} energy and ${handCount} unseen card${handCount === 1 ? '' : 's'} besides`;
+  const lethal = faceDamage > 0 && faceDamage >= game.player.life;
+  let kind; let label; let detail;
+  if (lethal) {
+    kind = 'lethal';
+    label = `☠ LETHAL NEXT TURN · ♥ ${faceDamage} incoming`;
+    detail = `${through} attacker${through === 1 ? '' : 's'} reach your hero for ${faceDamage} — you hold ${game.player.life} life. ${unseen}.`;
+  } else if (faceDamage > 0 && guardHits > 0) {
+    kind = 'breakthrough';
+    label = `⚔ BREAKTHROUGH · ♥ ${faceDamage} incoming`;
+    detail = `Your Guard falls to the first ${guardHits} attacker${guardHits === 1 ? '' : 's'}; ${through} swing through for ${faceDamage}. ${unseen}.`;
+  } else if (faceDamage > 0) {
+    kind = 'face';
+    label = `⚔ FACE RUSH · ♥ ${faceDamage} incoming`;
+    detail = `No Guard stands in the way — ${through} attacker${through === 1 ? '' : 's'}, ${totalAttack} attack, all at your hero. ${unseen}.`;
+  } else if (attackers.length > 0) {
+    kind = 'held';
+    label = '♣ HELD BY YOUR GUARD';
+    detail = `${totalAttack} attack crashes into your Guard wall and nothing reaches your hero — this turn. ${unseen}.`;
+  } else {
+    kind = 'developing';
+    label = '✦ DEVELOPING';
+    detail = `No ready attackers on the board. ${game.rival.short} answers with ${unseen}.`;
+  }
+  return {
+    kind, label, detail, lethal, faceDamage, totalAttack,
+    attackers: attackers.length, through, guardHits, guardCount,
+    guardsLeft: guards.length, nextEnergy, handCount,
+  };
+}

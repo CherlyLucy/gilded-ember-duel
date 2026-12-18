@@ -6,6 +6,8 @@
 import { CARDS, CARD_BY_ID, RARITY_GEM, SUITS } from './cards.js';
 import { defOf, hasKeyword, legalTargets, nameOf } from './engine.js';
 import { PLAYER_DECKS, RIVALS } from './rivals.js';
+import { rivalIntent } from './ai.js';
+import { RELICS, RELIC_BY_ID } from './relics.js';
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
@@ -176,13 +178,37 @@ export function render(game, ui) {
         ? (ui.selectedUid ? `Choose a target — a rival creature, or ${game.rival.short}.` : 'Play cards, then attack with glowing creatures.')
         : `${game.rival.name} is plotting…`)}</span>`;
   } else {
-    banner.innerHTML = `Gilded Ember<span class="sub">${game.phase === 'title' ? '34 cards · four suits · four rivals' : 'the duel is decided'}</span>`;
+    banner.innerHTML = `Gilded Ember<span class="sub">${game.phase === 'title' ? '34 cards · 4 rivals · intent · relics · combos' : 'the duel is decided'}</span>`;
   }
 
   document.getElementById('scoreboard').innerHTML = `
     <div class="side"><div class="who">You</div><div class="big">♥ ${game.player.life}</div></div>
     <div class="vs">vs</div>
     <div class="side"><div class="who">${game.rival.short}</div><div class="big">♥ ${game.ai.life}</div></div>`;
+
+  const intentEl = document.getElementById('intent');
+  if (intentEl) {
+    const intent = game.winner
+      ? { kind: 'developing', label: '✦ THE DUEL IS DECIDED',
+          detail: game.winner === 'player'
+            ? 'Draft your relic, then face the next rival up the ladder.'
+            : 'Your relics stay in your keeping for the rematch.' }
+      : rivalIntent(game);
+    const combo = game.player.combo ?? 0;
+    const comboNote = game.player.kindled
+      ? 'kindled — bonus energy banked'
+      : combo === 2 ? 'one more action kindles +1 energy'
+      : '3 actions in a turn kindle +1 energy';
+    const relicChips = (game.relics ?? []).length
+      ? game.relics.map((id) => `<span class="relic-chip" title="${esc(RELIC_BY_ID[id].text)}">${RELIC_BY_ID[id].glyph} ${esc(RELIC_BY_ID[id].name)}</span>`).join('')
+      : '<span class="relic-none">none yet — beat a rival to draft 1 of 3</span>';
+    intentEl.innerHTML = `<h2>⚠ Rival Intent · Next Turn</h2>
+      <div class="intent-label ${intent.kind}">${esc(intent.label)}</div>
+      <div class="intent-detail">${esc(intent.detail)}</div>
+      <div class="combo-row"><span class="combo-chip${combo >= 2 ? ' hot' : ''}">COMBO ×${combo}</span>
+        <span>${comboNote}</span></div>
+      <div class="relic-row"><span class="relic-lab">◆ RELICS</span>${relicChips}</div>`;
+  }
 
   const logEl = document.getElementById('log');
   logEl.innerHTML = game.log.slice(-26).map((e) => `<div class="entry ${e.kind}">${esc(e.text)}</div>`).join('');
@@ -218,7 +244,15 @@ function deckPicker(game, ui) {
   return `<div class="deck-row" role="group" aria-label="Choose your deck">${PLAYER_DECKS.map((d) => `
     <button class="deck-pill ${d.id === chosen ? 'chosen' : ''}" data-action="deck" data-id="${d.id}" title="${d.blurb}">${d.glyph} ${d.name}</button>`).join('')}
     <button class="deck-pill" data-action="collection">▦ Collection · ${CARDS.length} cards</button>
+    <button class="deck-pill" data-action="relics">◆ Relics · ${RELICS.length}</button>
     <button class="deck-pill" data-action="daily">☀ Daily Duel</button></div>`;
+}
+
+function relicShelf(ui) {
+  const owned = ui.progress?.relics ?? [];
+  if (!owned.length) return '<p class="relic-shelf">◆ Beat a rival to draft <b>1 of 3 relics</b> — kept for every duel after.</p>';
+  const chips = owned.map((id) => `<span class="relic-chip" title="${esc(RELIC_BY_ID[id].text)}">${RELIC_BY_ID[id].glyph} ${esc(RELIC_BY_ID[id].name)}</span>`).join('');
+  return `<p class="relic-shelf">◆ Your relics (${owned.length}/${RELICS.length}): ${chips}</p>`;
 }
 
 function renderOverlay(game, ui) {
@@ -238,6 +272,23 @@ function renderOverlay(game, ui) {
     </div></div>`;
     return;
   }
+  if (game.phase === 'title' && ui.view === 'relics') {
+    const owned = new Set(ui.progress?.relics ?? []);
+    el.innerHTML = `<div class="overlay"><div class="sheet collection-sheet">
+      <div class="kicker">✦ relics of the ladder ✦</div>
+      <h1 class="small">DRAFT 1 OF 3 · KEEP IT FOREVER</h1>
+      <p class="tag">Beat a rival, choose one of three relics, and it bends every duel after — ${owned.size} of ${RELICS.length} collected.</p>
+      <div class="deck-row"><button class="deck-pill" data-action="back">← Back to the duel</button></div>
+      <div class="relic-grid">${RELICS.map((r) => `
+        <div class="relic-card ${owned.has(r.id) ? 'owned' : ''}">
+          <span class="relic-glyph">${r.glyph}</span>
+          <span class="relic-name">${esc(r.name)}</span>
+          <span class="relic-text">${esc(r.text)}</span>
+          <span class="relic-state">${owned.has(r.id) ? '◆ in your keeping' : 'not yet drafted'}</span>
+        </div>`).join('')}</div>
+    </div></div>`;
+    return;
+  }
   if (game.phase === 'title') {
     const fan = TITLE_FAN.map((id, i) => {
       const mid = (TITLE_FAN.length - 1) / 2;
@@ -248,16 +299,31 @@ function renderOverlay(game, ui) {
     el.innerHTML = `<div class="overlay"><div class="sheet">
       <div class="kicker">✦ a duelling card game ✦</div>
       <h1>GILDED EMBER</h1>
-      <p class="tag">34 cards. Four suits. Four rivals up the candle-lit ladder.${wins + losses ? ` Your record: ${wins}W – ${losses}L.` : ''}</p>
+      <p class="tag">34 cards. Four rivals. Read their <b>intent</b>, kindle <b>combos</b>, draft <b>relics</b> between duels.${wins + losses ? ` Record: ${wins}W – ${losses}L.` : ''}</p>
       <div class="fan">${fan}</div>
       ${rivalPicker(game, ui)}
       ${deckPicker(game, ui)}
+      ${relicShelf(ui)}
       <button class="btn" data-action="start">Begin the Duel</button>
       <p class="controls">Energy grows each round · <kbd>1</kbd>–<kbd>8</kbd> play a card · <kbd>Space</kbd> end turn · <kbd>R</kbd> new duel · <kbd>M</kbd> sound</p>
     </div></div>`;
     return;
   }
   const won = game.phase === 'win';
+  const offer = won ? (ui.draftOffer ?? []) : [];
+  const rung = RIVALS.findIndex((r) => r.id === game.rival.id);
+  const nextRival = won && rung >= 0 && rung < RIVALS.length - 1 ? RIVALS[rung + 1] : null;
+  const draftHtml = offer.length ? `
+    <div class="draft">
+      <div class="draft-head">◆ Draft a relic — pick 1 of 3, kept for every duel after</div>
+      <div class="relic-grid draft-grid">${offer.map((id, i) => { const r = RELIC_BY_ID[id]; return `
+        <button class="relic-card pick" data-action="relic-pick" data-id="${r.id}">
+          <span class="relic-glyph">${r.glyph}</span>
+          <span class="relic-name">${esc(r.name)}</span>
+          <span class="relic-text">${esc(r.text)}</span>
+          <span class="relic-state">press ${i + 1} or click to keep</span>
+        </button>`; }).join('')}</div>
+    </div>` : '';
   el.innerHTML = `<div class="overlay"><div class="sheet">
     <div class="kicker">${won ? '✦ the gilded cup is yours ✦' : '✦ the candles gutter out ✦'}</div>
     <h1 class="${won ? '' : 'loss'}">${won ? 'VICTORY' : 'DEFEAT'}</h1>
@@ -270,7 +336,12 @@ function renderOverlay(game, ui) {
       <div class="stat"><div class="v">${game.player.damageDealt}</div><div class="k">Damage dealt</div></div>
       <div class="stat"><div class="v">♥ ${Math.max(0, game.player.life)}</div><div class="k">Life left</div></div>
     </div>
-    <button class="btn" data-action="start">${won ? 'Duel Again' : 'Demand a Rematch'}</button>
+    ${draftHtml}
+    ${relicShelf(ui)}
+    <div class="end-btns">
+      <button class="btn" data-action="start">${won ? (offer.length ? 'Skip Draft · Duel Again' : 'Duel Again') : 'Demand a Rematch'}</button>
+      ${nextRival ? `<button class="btn next" data-action="next-rival">Face ${esc(nextRival.short)} →</button>` : ''}
+    </div>
     <p class="controls">Press <kbd>R</kbd> or <kbd>Enter</kbd> for a fresh shuffle · pick a new rival on the title screen</p>
   </div></div>`;
 }

@@ -2,10 +2,13 @@
 // Each state is built through the real engine objects — real cards, real life
 // totals, a real chronicle — then frozen mid-duel so screenshots show the
 // game as it actually looks in play, never an empty board. The title shot
-// shows the four-rival ladder and deck picker; the table shot is a late duel
-// against Old King Cinder with Ward bubbles, Lifesteal and full boards.
+// shows the four-rival ladder, deck picker and relic shelf; the table shot
+// is a late duel against Old King Cinder with Ward bubbles, Lifesteal, full
+// boards, the rival-intent telegraph, a ×2 combo and two drafted relics; the
+// win shot shows the 1-of-3 relic draft the victory earns.
 
 import { createGame, instantiate, log } from './engine.js';
+import { draftOffer } from './relics.js';
 
 function place(game, side, defId, { hp, atk, exhausted = false, ward } = {}) {
   const inst = instantiate(defId);
@@ -23,7 +26,7 @@ function hold(game, side, defIds) {
 }
 
 function tableau(seed) {
-  const game = createGame(seed, { rivalId: 'cinder-king', deckId: 'balanced' });
+  const game = createGame(seed, { rivalId: 'cinder-king', deckId: 'balanced', relics: ['ember-heart', 'star-compass'] });
   game.phase = 'play';
   game.turn = 7;
   game.active = 'player';
@@ -31,8 +34,8 @@ function tableau(seed) {
 
   // Late duel vs the boss: you are behind on life, his Guard wall is up,
   // and your Lifesteal serpent is how you climb back.
-  Object.assign(game.player, { life: 21, energy: 5, maxEnergy: 7, cardsPlayed: 11, damageDealt: 17 });
-  Object.assign(game.ai, { life: 26, energy: 1, maxEnergy: 7, cardsPlayed: 12, damageDealt: 9 });
+  Object.assign(game.player, { life: 21, energy: 5, maxEnergy: 7, cardsPlayed: 11, damageDealt: 17, combo: 2, turnsStarted: 7 });
+  Object.assign(game.ai, { life: 26, energy: 1, maxEnergy: 7, cardsPlayed: 12, damageDealt: 9, turnsStarted: 6 });
   game.player.deck = game.player.deck.slice(0, 13);
   game.ai.deck = game.ai.deck.slice(0, 12);
 
@@ -53,19 +56,28 @@ function tableau(seed) {
   log(game, 'Old King Cinder plays Thornback Tortoise (2/7).', 'foe');
   log(game, 'Riptide Serpent drinks deep — You, the Gilded restore 6 life.', 'good');
   log(game, 'Magma Brute clashes with Hedge Warden (2/4). A Ward pops!', 'clash');
-  log(game, 'You play Forge Hound (4/3).', 'good');
+  log(game, '◆ Relics: Ember Heart, Star Compass.', 'info');
+  log(game, 'You play Forge Hound (4/3). Combo ×2!', 'good');
   log(game, 'Forge Hound is ready — the Guard wall blocks the way!', 'info');
+  log(game, '⚠ Intent: breakthrough — ♥9 swings through next turn.', 'hurt');
   return { game, selectedUid: hound.uid };
 }
 
+const SHOT_PROGRESS = {
+  beaten: { wren: true, courtier: true, vex: true },
+  wins: 5, losses: 1,
+  relics: ['ember-heart', 'star-compass'],
+  drafted: { wren: true, vex: true },
+};
+
 export function shotState(shot, seed) {
   if (shot === 'start') {
-    const game = createGame(seed, { rivalId: 'courtier', deckId: 'balanced' });
-    // One candle already lit on the ladder, so the title shows progress.
-    return { game, selectedUid: null, progress: { beaten: { wren: true }, wins: 2, losses: 1 } };
+    const game = createGame(seed, { rivalId: 'courtier', deckId: 'balanced', relics: SHOT_PROGRESS.relics });
+    // Candles lit and relics drafted, so the title shows campaign progress.
+    return { game, selectedUid: null, progress: SHOT_PROGRESS };
   }
   const { game, selectedUid } = tableau(seed);
-  if (shot === 'play') return { game, selectedUid };
+  if (shot === 'play') return { game, selectedUid, progress: SHOT_PROGRESS };
   if (shot === 'win') {
     game.ai.life = 0;
     game.phase = 'win';
@@ -74,7 +86,8 @@ export function shotState(shot, seed) {
     game.player.damageDealt = 39;
     log(game, 'Solstice Dragon strikes Old King Cinder for 9.', 'good');
     log(game, 'Old King Cinder bows, applauding through the smoke. You win!', 'end');
-    return { game, selectedUid: null };
+    // The boss was never drafted from: victory offers a fresh 1-of-3.
+    return { game, selectedUid: null, progress: SHOT_PROGRESS, draftOffer: draftOffer(SHOT_PROGRESS.relics, 'cinder-king') };
   }
   if (shot === 'loss') {
     game.player.life = 0;
@@ -86,7 +99,7 @@ export function shotState(shot, seed) {
     game.player.damageDealt = 29;
     log(game, 'Magma Brute strikes You, the Gilded for 5.', 'hurt');
     log(game, 'The candles gutter out. King Cinder keeps the gilded cup.', 'end');
-    return { game, selectedUid: null };
+    return { game, selectedUid: null, progress: SHOT_PROGRESS };
   }
   return null;
 }

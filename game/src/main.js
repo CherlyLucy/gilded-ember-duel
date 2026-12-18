@@ -1,7 +1,8 @@
 // Gilded Ember — entry point. Wires the pure engine (engine.js), the rival
 // ladder (rivals.js) and the AI personalities (ai.js) to the DOM table
 // (render.js): rival/deck pickers, the 34-card collection, the daily duel,
-// and campaign progress in localStorage. Mouse and keyboard throughout.
+// relic drafting between rivals, and campaign progress in localStorage.
+// Mouse and keyboard throughout.
 // The AI turn is stepped with pauses so every play and attack can be watched;
 // ?shot=start|play|win|loss&seed=N freezes a deterministic tableau instead.
 
@@ -10,13 +11,15 @@ import { chooseAttack, choosePlay } from './ai.js';
 import { floatNumber, render, spawnEmbers } from './render.js';
 import { shotState } from './shots.js';
 import { isMuted, setMuted, sfx } from './audio.js';
-import { dailyDuel } from './rivals.js';
+import { dailyDuel, RIVALS } from './rivals.js';
+import { RELIC_BY_ID, draftOffer } from './relics.js';
 
 // Campaign progress (candles lit per rival, W/L record) persists locally.
 const PROGRESS_KEY = 'gilded-ember-progress-v1';
 function loadProgress() {
-  try { return JSON.parse(localStorage.getItem(PROGRESS_KEY)) ?? { beaten: {}, wins: 0, losses: 0 }; }
-  catch { return { beaten: {}, wins: 0, losses: 0 }; }
+  const blank = { beaten: {}, wins: 0, losses: 0, relics: [], drafted: {} };
+  try { return { ...blank, ...(JSON.parse(localStorage.getItem(PROGRESS_KEY)) ?? {}) }; }
+  catch { return blank; }
 }
 const progress = loadProgress();
 function saveProgress() {
@@ -29,7 +32,7 @@ let seed = Number.isFinite(seedParam) && seedParam > 0 ? seedParam : Math.floor(
 
 let game;
 let ui = {
-  selectedUid: null, aiThinking: false, hint: null, shakeUid: null,
+  selectedUid: null, aiThinking: false, hint: null, shakeUid: null, draftOffer: null,
   rivalId: 'courtier', deckId: 'balanced', view: 'title', filter: 'all', progress,
 };
 let resultRecorded = false;
@@ -47,8 +50,8 @@ function draw() { render(game, ui); }
 
 function newDuel(nextSeed, opts = {}) {
   seed = nextSeed ?? Math.floor(Math.random() * 1e9) + 1;
-  game = createGame(seed, { rivalId: ui.rivalId, deckId: ui.deckId, ...opts });
-  ui.selectedUid = null; ui.aiThinking = false; ui.hint = null; ui.shakeUid = null;
+  game = createGame(seed, { rivalId: ui.rivalId, deckId: ui.deckId, relics: progress.relics, ...opts });
+  ui.selectedUid = null; ui.aiThinking = false; ui.hint = null; ui.shakeUid = null; ui.draftOffer = null;
   resultRecorded = false;
   draw();
 }
@@ -56,8 +59,15 @@ function newDuel(nextSeed, opts = {}) {
 function recordResult() {
   if (resultRecorded || !game.winner) return;
   resultRecorded = true;
-  if (game.winner === 'player') { progress.wins++; progress.beaten[game.rival.id] = true; }
-  else progress.losses++;
+  if (game.winner === 'player') {
+    progress.wins++;
+    progress.beaten[game.rival.id] = true;
+    // One relic draft per rival beaten: offer 1-of-3 until it is claimed.
+    if (!progress.drafted[game.rival.id]) {
+      const offer = draftOffer(progress.relics, game.rival.id);
+      if (offer.length) ui.draftOffer = offer;
+    }
+  } else progress.losses++;
   saveProgress();
 }
 
@@ -95,6 +105,7 @@ function afterAction(event) {
   if (game.phase === 'win') sfx.win();
   if (game.phase === 'loss') sfx.loss();
   recordResult();
+  if (ui.draftOffer) draw(); // victory draft appears on the win sheet
   for (const side of ['player', 'ai']) for (const c of game[side].board) c.justPlayed = false;
 }
 
@@ -180,6 +191,14 @@ document.addEventListener('click', (event) => {
     ui.deckId = el.dataset.id; sfx.flip(); newDuel(seed); return;
   }
   if (action === 'collection') { ui.view = 'collection'; sfx.flip(); draw(); return; }
+  if (action === 'relics') { ui.view = 'relics'; sfx.flip(); draw(); return; }
+  if (action === 'relic-pick') { pickRelic(el.dataset.id); return; }
+  if (action === 'next-rival') {
+    const rung = RIVALS.findIndex((r) => r.id === game.rival.id);
+    const next = RIVALS[rung + 1];
+    if (next) { ui.rivalId = next.id; ui.view = 'title'; sfx.flip(); newDuel(); startDuel(); }
+    return;
+  }
   if (action === 'back') { ui.view = 'title'; sfx.flip(); draw(); return; }
   if (action === 'filter') { ui.filter = el.dataset.id; sfx.flip(); draw(); return; }
   if (action === 'daily') {
@@ -214,6 +233,17 @@ document.addEventListener('click', (event) => {
   }
 });
 
+function pickRelic(id) {
+  if (!RELIC_BY_ID[id] || !(ui.draftOffer ?? []).includes(id)) return;
+  if (!progress.relics.includes(id)) progress.relics.push(id);
+  progress.drafted[game.rival.id] = true;
+  ui.draftOffer = null;
+  saveProgress();
+  sfx.win();
+  toast(`◆ ${RELIC_BY_ID[id].name} is yours — ${RELIC_BY_ID[id].text}`);
+  draw();
+}
+
 document.getElementById('end-turn').addEventListener('click', endPlayerTurn);
 document.getElementById('restart').addEventListener('click', () => { sfx.flip(); ui.view = 'title'; newDuel(); toast('A fresh shuffle. Begin when ready.'); });
 document.getElementById('mute').addEventListener('click', (e) => {
@@ -228,6 +258,10 @@ document.addEventListener('keydown', (event) => {
   if (key === 'r') { newDuel(); return; }
   if (game.phase === 'title' && (key === 'enter' || key === ' ')) { event.preventDefault(); startDuel(); return; }
   if ((game.phase === 'win' || game.phase === 'loss') && key === 'enter') { startDuel(); return; }
+  if (game.phase === 'win' && ui.draftOffer?.length && ['1', '2', '3'].includes(key)) {
+    pickRelic(ui.draftOffer[Number(key) - 1]);
+    return;
+  }
   if (game.phase !== 'play' || ui.aiThinking) return;
   if (key === ' ' || key === 'enter') { event.preventDefault(); endPlayerTurn(); return; }
   if (key === 'escape') { ui.selectedUid = null; draw(); return; }
@@ -249,6 +283,7 @@ if (frozen) {
   ui.rivalId = game.rival.id;
   ui.deckId = game.deckId;
   if (frozen.progress) ui.progress = frozen.progress;
+  ui.draftOffer = frozen.draftOffer ?? null;
   draw();
 } else {
   newDuel(seed);

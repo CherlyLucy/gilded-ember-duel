@@ -9,10 +9,13 @@
 // creatures must be attacked first; Ward prevents the first damage a
 // creature would take; Lifesteal turns damage dealt into life restored.
 // Reduce the rival to 0 life to win. An empty deck bites: fatigue damage
-// grows by 1 each draw.
+// grows by 1 each draw. Three actions in one turn (plays + attacks) kindle a
+// combo for +1 energy, once per turn. Relics drafted between rivals bend
+// these rules permanently — see relics.js for the nine and their hooks below.
 
 import { CARD_BY_ID } from './cards.js';
 import { DECK_BY_ID, RIVAL_BY_ID, buildDeck } from './rivals.js';
+import { RELIC_BY_ID } from './relics.js';
 
 export const START_LIFE = 30;
 export const START_ENERGY = 3;
@@ -57,12 +60,14 @@ function shuffledDeck(rng, ids) {
   return ids.map(instantiate);
 }
 
-function makeSide(rng, deckIds, life) {
+function makeSide(rng, deckIds, life, energy = START_ENERGY) {
   return {
     life,
     maxLife: life,
-    energy: START_ENERGY,
-    maxEnergy: START_ENERGY,
+    energy,
+    maxEnergy: energy,
+    combo: 0, // plays + attacks this turn; 3 kindles +1 energy (once)
+    kindled: false,
     hand: [],
     board: [],
     deck: shuffledDeck(rng, deckIds),
@@ -77,23 +82,29 @@ export function createGame(seed = 1, opts = {}) {
   const rival = RIVAL_BY_ID[opts.rivalId] ?? RIVAL_BY_ID.courtier;
   const deck = DECK_BY_ID[opts.deckId] ?? DECK_BY_ID.balanced;
   const rng = makeRng(seed);
+  const relics = [...new Set(opts.relics ?? [])].filter((id) => RELIC_BY_ID[id]);
   const game = {
     seed,
     rng,
     rival,
     deckId: deck.id,
     daily: !!opts.daily,
+    relics,
+    relicUsed: {}, // once-per-duel relics (Ward Locket) mark themselves here
     names: { player: NAMES.player, ai: rival.name },
     phase: 'title', // title | play | win | loss
     turn: 1,
     active: 'player',
-    player: makeSide(rng, buildDeck(deck.quotas), START_LIFE),
+    player: makeSide(rng, buildDeck(deck.quotas),
+      START_LIFE + (relics.includes('ember-heart') ? 4 : 0),
+      START_ENERGY + (relics.includes('lantern-oil') ? 1 : 0)),
     ai: makeSide(rng, buildDeck(rival.quotas), rival.life),
     log: [],
     winner: null,
     lastEvent: null, // { kind, side, uid?, amount? } — drives animation/sound
   };
   for (let i = 0; i < 5; i++) { drawCard(game, 'player', true); drawCard(game, 'ai', true); }
+  if (relics.includes('star-compass')) drawCard(game, 'player', true);
   log(game, `The candles are lit. ${rival.name} smiles first.`);
   return game;
 }
@@ -106,6 +117,20 @@ export function log(game, text, kind = 'info') {
 export const other = (side) => (side === 'player' ? 'ai' : 'player');
 export const defOf = (inst) => CARD_BY_ID[inst.defId];
 export const hasKeyword = (inst, kw) => defOf(inst).keywords.includes(kw);
+export const hasRelic = (game, id) => (game.relics ?? []).includes(id);
+
+// Count one action toward the turn combo; the third kindles bonus energy.
+export function bumpCombo(game, side) {
+  const s = game[side];
+  s.combo += 1;
+  if (s.combo >= 3 && !s.kindled) {
+    s.kindled = true;
+    const gain = side === 'player' && hasRelic(game, 'gilded-purse') ? 2 : 1;
+    s.energy += gain;
+    log(game, `Combo ×${s.combo} kindles — ${nameOf(game, side)} gain${side === 'player' ? '' : 's'} ${gain} energy!`, 'good');
+  }
+  return s.combo;
+}
 
 export function drawCard(game, side, silent = false) {
   const s = game[side];
@@ -200,7 +225,8 @@ export function damageCreature(inst, amount) {
 function lifesteal(game, side, attacker, dealt) {
   if (dealt <= 0 || !hasKeyword(attacker, 'lifesteal')) return;
   const me = game[side];
-  const healed = Math.min(dealt, me.maxLife - me.life);
+  const extra = side === 'player' && hasRelic(game, 'moon-fang') ? 1 : 0;
+  const healed = Math.min(dealt + extra, me.maxLife - me.life);
   if (healed > 0) {
     me.life += healed;
     log(game, `${defOf(attacker).name} drinks deep — ${nameOf(game, side)} restore${side === 'player' ? '' : 's'} ${healed} life.`, 'good');
@@ -252,11 +278,20 @@ export function playCard(game, side, index) {
   if (def.kind === 'creature') {
     inst.exhausted = !def.keywords.includes('rush');
     inst.justPlayed = true;
+    if (side === 'player') { // relic hooks: buffs land before the log line
+      if (def.keywords.includes('guard') && hasRelic(game, 'thorn-crown')) { inst.hp += 2; inst.maxHp += 2; }
+      if (def.keywords.includes('rush') && hasRelic(game, 'cinder-banner')) inst.atk += 1;
+      if (hasRelic(game, 'ward-locket') && !game.relicUsed['ward-locket']) {
+        game.relicUsed['ward-locket'] = true;
+        inst.ward = true;
+      }
+    }
     me.board.push(inst);
     log(game, `${nameOf(game, side)} play${side === 'player' ? '' : 's'} ${def.name} (${inst.atk}/${inst.hp}).`, side === 'player' ? 'good' : 'foe');
   } else {
     log(game, `${nameOf(game, side)} cast${side === 'player' ? '' : 's'} ${def.name}.`, side === 'player' ? 'good' : 'foe');
   }
+  bumpCombo(game, side);
   game.lastEvent = { kind: 'play', side, uid: inst.uid, defId: def.id };
   applyEffect(game, side, def.effect, def.name);
   applyEffect(game, side, def.effect2, def.name);
@@ -308,6 +343,7 @@ export function attack(game, side, attackerUid, target) {
     log(game, `${defOf(attacker).name} (${attacker.atk}/${attacker.hp}) clashes with ${defOf(defender).name} (${defender.atk}/${defender.hp}).${wardNote}`, 'clash');
     game.lastEvent = { kind: 'clash', side, uid: attacker.uid, targetUid: defender.uid, amount: attacker.atk, back: defender.atk };
   }
+  bumpCombo(game, side);
   sweepDead(game);
   checkWinner(game);
   return { ok: true };
@@ -324,7 +360,13 @@ export function startTurn(game, side) {
   s.turnsStarted += 1;
   if (s.turnsStarted > 1) s.maxEnergy = Math.min(MAX_ENERGY, s.maxEnergy + 1);
   s.energy = s.maxEnergy;
+  s.combo = 0;
+  s.kindled = false;
   for (const c of s.board) { c.exhausted = false; c.justPlayed = false; }
+  if (side === 'player' && s.turnsStarted > 1 && hasRelic(game, 'tide-chalice') && s.life < s.maxLife) {
+    s.life += 1;
+    log(game, 'Tide Chalice restores 1 life.', 'good');
+  }
   drawCard(game, side);
   log(game, `— ${nameOf(game, side)}'s turn · ${s.energy} energy —`, 'turn');
 }
@@ -338,6 +380,8 @@ export function endTurn(game, side) {
 export function beginDuel(game) {
   game.phase = 'play';
   game.active = 'player';
-  game.player.turnsStarted = 1; // opening turn: 3 energy, no extra draw
+  game.player.combo = 0;
+  game.player.kindled = false;
+  game.player.turnsStarted = 1; // opening turn: starting energy, no extra draw
   log(game, 'Your move. Spend energy, summon creatures, strike true.', 'turn');
 }
