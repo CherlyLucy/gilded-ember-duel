@@ -3,8 +3,9 @@
 // layered SVG scene generated here: suit-tinted sky, a celestial disc, hills
 // or waves, and a bold emblem motif per card. No image files, no network.
 
-import { CARD_BY_ID, RARITY_GEM, SUITS } from './cards.js';
-import { NAMES, defOf, hasKeyword, legalTargets } from './engine.js';
+import { CARDS, CARD_BY_ID, RARITY_GEM, SUITS } from './cards.js';
+import { defOf, hasKeyword, legalTargets, nameOf } from './engine.js';
+import { PLAYER_DECKS, RIVALS } from './rivals.js';
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
@@ -31,12 +32,19 @@ const MOTIFS = {
   mender: '<path d="M50 12 v44 M28 34 h44" stroke="#bff3ff" stroke-width="11" stroke-linecap="round"/><circle cx="50" cy="35" r="27" fill="none" stroke="#39c2d7" stroke-width="3.5" opacity=".7"/>',
   squire: '<path d="M50 10 L66 16 V36 Q66 54 50 63 Q34 54 34 36 V16Z" fill="#7ed957"/><path d="M50 17 L59 20 V36 Q59 48 50 55 Q41 48 41 36 V20Z" fill="#c9f2a8"/><path d="M50 24 v22 M41 33 h18" stroke="#1e4d14" stroke-width="4.5" stroke-linecap="round"/>',
   druid: '<path d="M50 66 V34" stroke="#4a2f18" stroke-width="6" stroke-linecap="round"/><path d="M50 40 Q30 40 24 22 Q44 24 50 40 M50 32 Q70 32 76 14 Q56 16 50 32" fill="#7ed957"/><circle cx="50" cy="16" r="7" fill="#ffd97a"/>',
+  singer: '<circle cx="50" cy="26" r="11" fill="#bff3ff"/><path d="M38 44 Q50 34 62 44 L68 66 H32Z" fill="#0b6a80"/><path d="M66 20 q8-6 12 2 M70 30 q9-4 12 4" stroke="#ffd97a" stroke-width="3.5" fill="none" stroke-linecap="round"/><circle cx="80" cy="16" r="3.5" fill="#ffd97a"/><circle cx="84" cy="30" r="3.5" fill="#ffd97a"/>',
+  serpent: '<path d="M14 58 Q30 34 48 48 Q66 62 78 38 Q84 26 92 30 L86 44 Q76 66 54 58 Q34 50 24 64Z" fill="#0b6a80"/><path d="M20 54 Q34 38 48 48 Q62 58 74 40" stroke="#39c2d7" stroke-width="5" fill="none" stroke-linecap="round"/><circle cx="88" cy="34" r="2.6" fill="#ffd97a"/><path d="M92 30 l8-4 M92 34 l8 1" stroke="#ff7d6b" stroke-width="2.4" stroke-linecap="round"/>',
+  tortoise: '<path d="M18 56 Q20 30 50 28 Q80 30 82 56Z" fill="#2e6b1e"/><path d="M32 56 Q34 38 50 36 Q66 38 68 56Z" fill="#7ed957"/><path d="M50 36 V56 M36 44 H64" stroke="#1e4d14" stroke-width="3"/><circle cx="88" cy="50" r="7" fill="#8a6a42"/><path d="M28 56 v8 M70 56 v8" stroke="#5c4630" stroke-width="6" stroke-linecap="round"/><path d="M40 28 l4-9 5 8 M56 28 l5-8 4 9" fill="#c9f2a8"/>',
+  seed: '<path d="M50 66 V40" stroke="#4a2f18" stroke-width="6" stroke-linecap="round"/><path d="M50 44 Q28 44 22 24 Q44 26 50 44 M50 36 Q72 36 78 16 Q56 18 50 36" fill="#7ed957"/><ellipse cx="50" cy="58" rx="9" ry="11" fill="#e8a63c"/><path d="M50 50 q4 6 0 14" stroke="#9a5a10" stroke-width="2.5" fill="none"/>',
+  smith: '<path d="M28 56 h44 l-6 12 H34Z" fill="#8a93a6"/><path d="M62 14 L76 34 L66 40 L54 22Z" fill="#c7cedd"/><path d="M54 22 L40 46" stroke="#4a2f18" stroke-width="6" stroke-linecap="round"/><path d="M36 30 l-6-8 M30 42 H20 M44 24 l-2-10" stroke="#ffd97a" stroke-width="3" stroke-linecap="round"/>',
+  comet: '<circle cx="68" cy="26" r="13" fill="#fff6d8"/><circle cx="68" cy="26" r="8" fill="#ffd97a"/><path d="M60 34 L14 62 M66 38 L28 66 M56 28 L10 44" stroke="#c792ff" stroke-width="4.5" stroke-linecap="round" opacity=".85"/>',
 };
 const ART_MOTIF = {
   imp: 'flame', lance: 'blade', duellist: 'blade', blade: 'blade', hound: 'hound', knight: 'knight',
   dragon: 'dragon', sprite: 'sprite', mender: 'mender', wave: 'wave', whale: 'whale', archer: 'archer',
   squire: 'squire', warden: 'tree', volley: 'volley', giant: 'giant', druid: 'druid',
   juggler: 'juggler', rite: 'star', oracle: 'oracle', phoenix: 'phoenix', choir: 'star', map: 'map',
+  singer: 'singer', serpent: 'serpent', tortoise: 'tortoise', seed: 'seed', smith: 'smith', comet: 'comet',
 };
 
 function hashCode(str) { let h = 7; for (const ch of str) h = (h * 31 + ch.charCodeAt(0)) | 0; return Math.abs(h); }
@@ -72,8 +80,11 @@ export function cardHtml(inst, opts = {}) {
   const atk = typeof inst === 'string' ? def.atk : inst.atk;
   const hp = typeof inst === 'string' ? def.hp : inst.hp;
   const hurt = typeof inst !== 'string' && def.kind === 'creature' && hp < inst.maxHp;
+  const KW_LABEL = { guard: 'GUARD', rush: 'RUSH', ward: 'WARD', lifesteal: 'LIFESTEAL' };
   const kw = def.keywords.map((k) =>
-    `<span class="kw ${k}">${k === 'guard' ? 'GUARD' : 'RUSH'}</span>`).join('');
+    `<span class="kw ${k}">${KW_LABEL[k] ?? k.toUpperCase()}</span>`).join('');
+  const wardBubble = typeof inst !== 'string' && inst.ward
+    ? '<span class="ward-bubble" title="Ward: the first damage to this creature is prevented">◍</span>' : '';
   const stats = def.kind === 'creature'
     ? `<span class="badge atk" title="Attack">⚔ ${atk}</span><span class="badge hp${hurt ? ' hurt' : ''}" title="Health">♥ ${hp}</span>`
     : `<span class="badge spell">✦ SPELL</span><span class="badge spell" title="${suit.name} suit">${suit.glyph}</span>`;
@@ -88,7 +99,7 @@ export function cardHtml(inst, opts = {}) {
         <span class="gem" style="background:${RARITY_GEM[def.rarity]};color:${RARITY_GEM[def.rarity]}" title="${def.rarity}"></span>${kw}</div>
       <p class="ctext">${esc(def.text)}</p>
       <div class="stats">${stats}</div>
-    </div>${opts.key ? `<span class="key">${opts.key}</span>` : ''}</article>`;
+    </div>${wardBubble}${opts.key ? `<span class="key">${opts.key}</span>` : ''}</article>`;
 }
 
 function pips(side) {
@@ -102,10 +113,10 @@ export function heroHtml(game, side, ui) {
   const foe = side === 'ai';
   const targetable = foe && ui.selectedUid && legalTargets(game, 'player').hero && game.phase === 'play';
   return `<div class="hero ${foe ? 'foe' : ''} ${game.active === side && game.phase === 'play' ? 'active' : ''} ${targetable ? 'targetable' : ''}"
-      ${foe ? 'data-action="attack-hero"' : ''} aria-label="${NAMES[side]}, ${s.life} life">
-    <div class="portrait" aria-hidden="true">${foe ? '♞' : '♛'}</div>
-    <div class="who"><div class="name">${NAMES[side]}</div>
-      <div class="title">${foe ? 'duellist of the ashen court' : 'keeper of the gilded ember'}</div>
+      ${foe ? 'data-action="attack-hero"' : ''} aria-label="${nameOf(game, side)}, ${s.life} life">
+    <div class="portrait" aria-hidden="true">${foe ? game.rival.glyph : '♛'}</div>
+    <div class="who"><div class="name">${nameOf(game, side)}</div>
+      <div class="title">${foe ? game.rival.title : 'keeper of the gilded ember'}</div>
       ${pips(s)}</div>
     <div class="deckinfo">deck<br><b>${s.deck.length}</b><br>hand <b>${s.hand.length}</b></div>
     <div class="life ${s.life <= 8 ? 'low' : ''}"><div class="num">♥ ${s.life}</div><div class="lab">LIFE</div></div>
@@ -160,18 +171,18 @@ export function render(game, ui) {
   const banner = document.getElementById('banner');
   if (game.phase === 'play') {
     const yours = game.active === 'player';
-    banner.innerHTML = `Round ${game.turn} — ${yours ? 'Your Turn' : 'Courtier’s Turn'}
+    banner.innerHTML = `Round ${game.turn} — ${yours ? 'Your Turn' : `${game.rival.short}’s Turn`}
       <span class="sub">${ui.hint ?? (yours
-        ? (ui.selectedUid ? 'Choose a target — a rival creature, or the Courtier.' : 'Play cards, then attack with glowing creatures.')
-        : 'The Ashen Courtier is plotting…')}</span>`;
+        ? (ui.selectedUid ? `Choose a target — a rival creature, or ${game.rival.short}.` : 'Play cards, then attack with glowing creatures.')
+        : `${game.rival.name} is plotting…`)}</span>`;
   } else {
-    banner.innerHTML = `Gilded Ember<span class="sub">${game.phase === 'title' ? 'a duel of four suits' : 'the duel is decided'}</span>`;
+    banner.innerHTML = `Gilded Ember<span class="sub">${game.phase === 'title' ? '34 cards · four suits · four rivals' : 'the duel is decided'}</span>`;
   }
 
   document.getElementById('scoreboard').innerHTML = `
     <div class="side"><div class="who">You</div><div class="big">♥ ${game.player.life}</div></div>
     <div class="vs">vs</div>
-    <div class="side"><div class="who">Courtier</div><div class="big">♥ ${game.ai.life}</div></div>`;
+    <div class="side"><div class="who">${game.rival.short}</div><div class="big">♥ ${game.ai.life}</div></div>`;
 
   const logEl = document.getElementById('log');
   logEl.innerHTML = game.log.slice(-26).map((e) => `<div class="entry ${e.kind}">${esc(e.text)}</div>`).join('');
@@ -179,37 +190,70 @@ export function render(game, ui) {
 
   const endBtn = document.getElementById('end-turn');
   endBtn.disabled = !(game.phase === 'play' && game.active === 'player' && !ui.aiThinking);
-  endBtn.textContent = ui.aiThinking ? 'Courtier plotting…' : 'End Turn ⏎';
+  endBtn.textContent = ui.aiThinking ? `${game.rival.short} plotting…` : 'End Turn ⏎';
 
   document.getElementById('status').textContent =
-    `Round ${game.turn}. You ${game.player.life} life, Courtier ${game.ai.life} life. ` +
+    `Round ${game.turn}. You ${game.player.life} life, ${game.rival.short} ${game.ai.life} life. ` +
     (game.log.length ? game.log[game.log.length - 1].text : '');
 
   renderOverlay(game, ui);
 }
 
-const TITLE_FAN = ['solstice-dragon', 'gilded-phoenix', 'glass-leviathan', 'oakheart-giant', 'pyre-knight'];
+const TITLE_FAN = ['solstice-dragon', 'eclipse-duellist', 'glass-leviathan', 'oakheart-giant', 'gilded-phoenix'];
+
+function rivalPicker(game, ui) {
+  const beaten = ui.progress?.beaten ?? {};
+  const chosen = ui.rivalId ?? game.rival.id;
+  return `<div class="rival-row" role="group" aria-label="Choose your rival">${RIVALS.map((r) => `
+    <button class="rival-card ${r.id === chosen ? 'chosen' : ''}" data-action="rival" data-id="${r.id}" aria-pressed="${r.id === chosen}">
+      <span class="rival-glyph">${r.glyph}</span>
+      <span class="rival-name">${r.name}</span>
+      <span class="rival-meta">${r.tier} · ♥ ${r.life}${beaten[r.id] ? ' · 🕯 beaten' : ''}</span>
+      <span class="rival-blurb">${r.blurb}</span>
+    </button>`).join('')}</div>`;
+}
+
+function deckPicker(game, ui) {
+  const chosen = ui.deckId ?? game.deckId;
+  return `<div class="deck-row" role="group" aria-label="Choose your deck">${PLAYER_DECKS.map((d) => `
+    <button class="deck-pill ${d.id === chosen ? 'chosen' : ''}" data-action="deck" data-id="${d.id}" title="${d.blurb}">${d.glyph} ${d.name}</button>`).join('')}
+    <button class="deck-pill" data-action="collection">▦ Collection · ${CARDS.length} cards</button>
+    <button class="deck-pill" data-action="daily">☀ Daily Duel</button></div>`;
+}
 
 function renderOverlay(game, ui) {
   const el = document.getElementById('overlay');
   if (game.phase === 'play') { el.innerHTML = ''; return; }
+  if (game.phase === 'title' && ui.view === 'collection') {
+    const filter = ui.filter ?? 'all';
+    const shown = CARDS.filter((c) => filter === 'all' || c.suit === filter);
+    const filters = ['all', ...Object.keys(SUITS)].map((f) =>
+      `<button class="deck-pill ${filter === f ? 'chosen' : ''}" data-action="filter" data-id="${f}">${f === 'all' ? `All ${CARDS.length}` : `${SUITS[f].glyph} ${SUITS[f].name}`}</button>`).join('');
+    el.innerHTML = `<div class="overlay"><div class="sheet collection-sheet">
+      <div class="kicker">✦ the card collection ✦</div>
+      <h1 class="small">34 CARDS · FOUR SUITS</h1>
+      <p class="tag">Guard must be fought first · Rush strikes at once · Ward pops · Lifesteal drinks.</p>
+      <div class="deck-row">${filters}<button class="deck-pill" data-action="back">← Back to the duel</button></div>
+      <div class="collection-grid">${shown.map((c) => cardHtml(c.id)).join('')}</div>
+    </div></div>`;
+    return;
+  }
   if (game.phase === 'title') {
     const fan = TITLE_FAN.map((id, i) => {
       const mid = (TITLE_FAN.length - 1) / 2;
       return cardHtml(id, { tilt: ((i - mid) * 6).toFixed(1), dip: Math.abs(i - mid) * 9 });
     }).join('');
+    const wins = ui.progress?.wins ?? 0;
+    const losses = ui.progress?.losses ?? 0;
     el.innerHTML = `<div class="overlay"><div class="sheet">
       <div class="kicker">✦ a duelling card game ✦</div>
       <h1>GILDED EMBER</h1>
-      <p class="tag">Thirty life. Four suits. One very smug Ashen Courtier.</p>
+      <p class="tag">34 cards. Four suits. Four rivals up the candle-lit ladder.${wins + losses ? ` Your record: ${wins}W – ${losses}L.` : ''}</p>
       <div class="fan">${fan}</div>
-      <div class="rules">
-        <div class="rule-card"><b>⚡ Spend energy</b>Start with 3, gain one more each round. Play creatures and spells from your hand — keys <kbd>1</kbd>–<kbd>8</kbd> or a click.</div>
-        <div class="rule-card"><b>⚔ Command the board</b>Glowing creatures can attack. <b style="display:inline">Guard</b> must be fought first; <b style="display:inline">Rush</b> strikes the turn it arrives.</div>
-        <div class="rule-card"><b>♥ Take the cup</b>Reduce the Courtier from 30 life to nothing — before the candles, and your deck, run out.</div>
-      </div>
+      ${rivalPicker(game, ui)}
+      ${deckPicker(game, ui)}
       <button class="btn" data-action="start">Begin the Duel</button>
-      <p class="controls"><kbd>Space</kbd> end turn · <kbd>R</kbd> new duel · <kbd>M</kbd> sound · mouse + keyboard</p>
+      <p class="controls">Energy grows each round · <kbd>1</kbd>–<kbd>8</kbd> play a card · <kbd>Space</kbd> end turn · <kbd>R</kbd> new duel · <kbd>M</kbd> sound</p>
     </div></div>`;
     return;
   }
@@ -218,8 +262,8 @@ function renderOverlay(game, ui) {
     <div class="kicker">${won ? '✦ the gilded cup is yours ✦' : '✦ the candles gutter out ✦'}</div>
     <h1 class="${won ? '' : 'loss'}">${won ? 'VICTORY' : 'DEFEAT'}</h1>
     <p class="tag">${won
-      ? 'The Ashen Courtier bows, applauding through the smoke. Beautifully played.'
-      : 'The Courtier keeps the cup — this time. The ember still glows for a rematch.'}</p>
+      ? `${game.rival.name} bows, applauding through the smoke. Their candle is lit on the ladder.`
+      : `${game.rival.short} keeps the cup — this time. The ember still glows for a rematch.`}</p>
     <div class="stats-row">
       <div class="stat"><div class="v">${game.turn}</div><div class="k">Rounds</div></div>
       <div class="stat"><div class="v">${game.player.cardsPlayed}</div><div class="k">Cards played</div></div>
@@ -227,7 +271,7 @@ function renderOverlay(game, ui) {
       <div class="stat"><div class="v">♥ ${Math.max(0, game.player.life)}</div><div class="k">Life left</div></div>
     </div>
     <button class="btn" data-action="start">${won ? 'Duel Again' : 'Demand a Rematch'}</button>
-    <p class="controls">Press <kbd>R</kbd> or <kbd>Enter</kbd> for a fresh shuffle</p>
+    <p class="controls">Press <kbd>R</kbd> or <kbd>Enter</kbd> for a fresh shuffle · pick a new rival on the title screen</p>
   </div></div>`;
 }
 

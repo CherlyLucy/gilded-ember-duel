@@ -1,11 +1,14 @@
 // Gilded Ember — a duelling card game entry for best-card-game-20261218-0000
 // (Node 22, standard library only). The game is this directory's game/ folder:
 // plain static files a desktop browser loads offline (game/index.html plus its
-// ES modules under game/src/, no library and no network request). You duel the
-// Ashen Courtier with a 30-card deck across four original suits (Ember, Tide,
-// Thorn, Star): energy that grows each round, Guard/Rush keywords, spells,
-// a real AI opponent, synthesized sound and a chronicle of every play. This
-// program hands the entry in: it copies game/ and screenshots/ from beside
+// ES modules under game/src/, no library and no network request). You climb a
+// campaign ladder of four rivals (Wren ♥24, the Ashen Courtier ♥30, Madame
+// Vex ♥32, Old King Cinder ♥38), each with their own suit-weighted 30-card
+// deck and AI personality, choosing one of three player decks from a 34-card
+// pool across four original suits (Ember, Tide, Thorn, Star): energy that
+// grows each round, Guard/Rush/Ward/Lifesteal keywords, spells, a collection
+// gallery, a seeded daily duel, campaign progress, synthesized sound and a
+// chronicle of every play. This program hands the entry in: it copies game/ and screenshots/ from beside
 // this file to /output and writes /output/dossier.json, the summary the judge
 // reads, with the vendored make.fun library.
 //

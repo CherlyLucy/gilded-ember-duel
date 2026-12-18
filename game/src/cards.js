@@ -10,10 +10,15 @@
 // fights) or 'spell' (resolves the moment it is played). Keywords:
 //   guard — enemy attackers must target a Guard creature before anything else.
 //   rush  — may attack on the turn it is played (others wait a turn).
+//   ward  — the first damage this creature would take is prevented; the
+//           shield then pops (shown as a blue bubble on the card).
+//   lifesteal — damage this creature deals also restores that much life to
+//           its duellist (never above their starting life).
 // `effect` is an on-play rider interpreted by the engine:
 //   { type: 'damageHero', amount }   { type: 'healHero', amount }
 //   { type: 'draw', amount }         { type: 'damageBoard', amount }  (enemy board)
 //   { type: 'buffBoard', atk, hp }   { type: 'gainEnergy', amount }
+//   { type: 'healBoard', amount }    { type: 'summon', defId }
 
 export const SUITS = {
   ember: { name: 'Ember', glyph: '▲', hue: '#ff7a3c', deep: '#7a2408', motto: 'Strike first, glow after.' },
@@ -52,17 +57,29 @@ export const CARDS = [
   { id: 'gilded-phoenix',  name: 'Gilded Phoenix',  suit: 'star', kind: 'creature', cost: 6, atk: 6, hp: 6, rarity: 'epic',   keywords: ['rush'], art: 'phoenix', text: 'Rush. On play: restore 4 life.', effect: { type: 'healHero', amount: 4 } },
   { id: 'aurora-choir',    name: 'Aurora Choir',    suit: 'star', kind: 'spell',    cost: 4, rarity: 'epic',   keywords: [], art: 'choir',  text: 'Your creatures gain +2/+2.', effect: { type: 'buffBoard', atk: 2, hp: 2 } },
   { id: 'void-cartographer', name: 'Void Cartographer', suit: 'star', kind: 'creature', cost: 4, atk: 4, hp: 4, rarity: 'rare', keywords: [], art: 'map', text: 'Maps places that politely do not exist.' },
+  // ---- Twelve more, added for the campaign ladder (34-card pool) -------------
+  { id: 'spark-acolyte',   name: 'Spark Acolyte',   suit: 'ember', kind: 'creature', cost: 1, atk: 1, hp: 2, rarity: 'common', keywords: ['rush', 'lifesteal'], art: 'flame', text: 'Rush, Lifesteal. Every spark she steals comes home.' },
+  { id: 'magma-brute',     name: 'Magma Brute',     suit: 'ember', kind: 'creature', cost: 4, atk: 5, hp: 4, rarity: 'rare',   keywords: ['ward'], art: 'giant', text: 'Ward. Obsidian skin over a furnace heart.' },
+  { id: 'cinderfall',      name: 'Cinderfall',      suit: 'ember', kind: 'spell',    cost: 5, rarity: 'epic',   keywords: [], art: 'dragon', text: 'Deal 3 damage to every rival creature and 2 to the rival.', effect: { type: 'damageBoard', amount: 3 }, effect2: { type: 'damageHero', amount: 2 } },
+  { id: 'mistral-singer',  name: 'Mistral Singer',  suit: 'tide',  kind: 'creature', cost: 3, atk: 2, hp: 4, rarity: 'rare',   keywords: [], art: 'singer', text: 'On play: restore 2 health to your creatures.', effect: { type: 'healBoard', amount: 2 } },
+  { id: 'riptide-serpent', name: 'Riptide Serpent', suit: 'tide',  kind: 'creature', cost: 5, atk: 6, hp: 5, rarity: 'rare',   keywords: ['lifesteal'], art: 'serpent', text: 'Lifesteal. It drinks the tide and the duel alike.' },
+  { id: 'moonpool',        name: 'Moonpool',        suit: 'tide',  kind: 'spell',    cost: 3, rarity: 'epic',   keywords: [], art: 'wave', text: 'Restore 5 life and draw a card.', effect: { type: 'healHero', amount: 5 }, effect2: { type: 'draw', amount: 1 } },
+  { id: 'thornback-tortoise', name: 'Thornback Tortoise', suit: 'thorn', kind: 'creature', cost: 4, atk: 2, hp: 7, rarity: 'rare', keywords: ['guard', 'ward'], art: 'tortoise', text: 'Guard, Ward. A hedge that learned to walk.' },
+  { id: 'seedmother',      name: 'Seedmother',      suit: 'thorn', kind: 'creature', cost: 4, atk: 3, hp: 4, rarity: 'epic',   keywords: [], art: 'seed', text: 'On play: summon a Briar Squire.', effect: { type: 'summon', defId: 'briar-squire' } },
+  { id: 'grove-matriarch', name: 'Grove Matriarch', suit: 'thorn', kind: 'creature', cost: 6, atk: 5, hp: 8, rarity: 'epic',   keywords: ['guard'], art: 'tree', text: 'Guard. On play: restore 2 health to your creatures.', effect: { type: 'healBoard', amount: 2 } },
+  { id: 'astral-smith',    name: 'Astral Smith',    suit: 'star',  kind: 'creature', cost: 2, atk: 2, hp: 3, rarity: 'common', keywords: ['ward'], art: 'smith', text: 'Ward. On play: gain 1 energy.', effect: { type: 'gainEnergy', amount: 1 } },
+  { id: 'eclipse-duellist', name: 'Eclipse Duellist', suit: 'star', kind: 'creature', cost: 4, atk: 4, hp: 3, rarity: 'epic', keywords: ['ward', 'lifesteal'], art: 'oracle', text: 'Ward, Lifesteal. She fences in the dark between stars.' },
+  { id: 'cometfall',       name: 'Cometfall',       suit: 'star',  kind: 'spell',    cost: 7, rarity: 'legend', keywords: [], art: 'comet', text: 'Deal 3 damage to every rival creature and draw a card.', effect: { type: 'damageBoard', amount: 3 }, effect2: { type: 'draw', amount: 1 } },
 ];
 
 export const CARD_BY_ID = Object.fromEntries(CARDS.map((c) => [c.id, c]));
 
-// A 30-card duelling deck: every card once, plus a second copy of the cheap
-// openers so early turns always have a play. Both duellists use the same deck
-// list; the shuffle (seeded) is what makes each duel different.
+// A plain 30-card deck spread across the 34-card pool's cost curve. The
+// rival and player deck lists in rivals.js are suit-weighted versions of
+// the same idea; this one is the neutral fallback.
 export function deckList() {
-  const ids = CARDS.map((c) => c.id);
-  const extra = CARDS.filter((c) => c.cost <= 2).map((c) => c.id);
-  return [...ids, ...extra].slice(0, 30);
+  const sorted = [...CARDS].sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name));
+  return Array.from({ length: 30 }, (_, i) => sorted[Math.round((i * (sorted.length - 1)) / 29)].id);
 }
 
 export const RARITY_GEM = { common: '#b8c4ce', rare: '#4db8ff', epic: '#c792ff', legend: '#ffb02e' };

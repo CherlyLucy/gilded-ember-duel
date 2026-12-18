@@ -1,13 +1,18 @@
 // Gilded Ember — the duel engine. Pure logic, no DOM: the same module drives
 // the browser game, the AI, the screenshot tableaux and the headless tests.
 //
-// Rules in one breath: both duellists start at 30 life with a 30-card deck and
-// a hand of five. Energy starts at 3 and grows by one each round (cap 9),
-// refilling every turn. Creatures wait a turn before attacking unless they
-// have Rush; Guard creatures must be attacked first. Reduce the rival to
-// 0 life to win. An empty deck bites: fatigue damage grows by 1 each draw.
+// Rules in one breath: you start at 30 life, your rival at theirs (24 for
+// the Lantern Novice up to 38 for Old King Cinder — see rivals.js), each
+// with a 30-card deck from the 34-card pool and a hand of five. Energy
+// starts at 3 and grows by one each round (cap 9), refilling every turn.
+// Creatures wait a turn before attacking unless they have Rush; Guard
+// creatures must be attacked first; Ward prevents the first damage a
+// creature would take; Lifesteal turns damage dealt into life restored.
+// Reduce the rival to 0 life to win. An empty deck bites: fatigue damage
+// grows by 1 each draw.
 
-import { CARD_BY_ID, deckList } from './cards.js';
+import { CARD_BY_ID } from './cards.js';
+import { DECK_BY_ID, RIVAL_BY_ID, buildDeck } from './rivals.js';
 
 export const START_LIFE = 30;
 export const START_ENERGY = 3;
@@ -15,6 +20,8 @@ export const MAX_ENERGY = 9;
 export const HAND_LIMIT = 8;
 export const BOARD_LIMIT = 6;
 export const NAMES = { player: 'You, the Gilded', ai: 'The Ashen Courtier' };
+// Per-duel names live on game.names (the rival changes); NAMES is the default.
+export const nameOf = (game, side) => game.names?.[side] ?? nameOf(game, side);
 
 // Deterministic RNG (mulberry32) so ?seed= and screenshot states reproduce.
 export function makeRng(seed) {
@@ -38,11 +45,11 @@ export function instantiate(defId) {
     maxHp: def.hp ?? 0,
     exhausted: true, // creatures cannot attack the turn they arrive (Rush aside)
     justPlayed: false,
+    ward: def.keywords.includes('ward'), // shield up until it prevents damage
   };
 }
 
-function shuffledDeck(rng) {
-  const ids = deckList();
+function shuffledDeck(rng, ids) {
   for (let i = ids.length - 1; i > 0; i--) {
     const j = Math.floor(rng() * (i + 1));
     [ids[i], ids[j]] = [ids[j], ids[i]];
@@ -50,14 +57,15 @@ function shuffledDeck(rng) {
   return ids.map(instantiate);
 }
 
-function makeSide(rng) {
+function makeSide(rng, deckIds, life) {
   return {
-    life: START_LIFE,
+    life,
+    maxLife: life,
     energy: START_ENERGY,
     maxEnergy: START_ENERGY,
     hand: [],
     board: [],
-    deck: shuffledDeck(rng),
+    deck: shuffledDeck(rng, deckIds),
     fatigue: 0,
     cardsPlayed: 0,
     turnsStarted: 0,
@@ -65,22 +73,28 @@ function makeSide(rng) {
   };
 }
 
-export function createGame(seed = 1) {
+export function createGame(seed = 1, opts = {}) {
+  const rival = RIVAL_BY_ID[opts.rivalId] ?? RIVAL_BY_ID.courtier;
+  const deck = DECK_BY_ID[opts.deckId] ?? DECK_BY_ID.balanced;
   const rng = makeRng(seed);
   const game = {
     seed,
     rng,
+    rival,
+    deckId: deck.id,
+    daily: !!opts.daily,
+    names: { player: NAMES.player, ai: rival.name },
     phase: 'title', // title | play | win | loss
     turn: 1,
     active: 'player',
-    player: makeSide(rng),
-    ai: makeSide(rng),
+    player: makeSide(rng, buildDeck(deck.quotas), START_LIFE),
+    ai: makeSide(rng, buildDeck(rival.quotas), rival.life),
     log: [],
     winner: null,
     lastEvent: null, // { kind, side, uid?, amount? } — drives animation/sound
   };
   for (let i = 0; i < 5; i++) { drawCard(game, 'player', true); drawCard(game, 'ai', true); }
-  log(game, 'The candles are lit. The Ashen Courtier smiles first.');
+  log(game, `The candles are lit. ${rival.name} smiles first.`);
   return game;
 }
 
@@ -98,13 +112,13 @@ export function drawCard(game, side, silent = false) {
   if (s.deck.length === 0) {
     s.fatigue += 1;
     s.life -= s.fatigue;
-    log(game, `${NAMES[side]} reach${side === 'player' ? '' : 'es'} for an empty deck — fatigue bites for ${s.fatigue}.`, 'hurt');
+    log(game, `${nameOf(game, side)} reach${side === 'player' ? '' : 'es'} for an empty deck — fatigue bites for ${s.fatigue}.`, 'hurt');
     checkWinner(game);
     return null;
   }
   const card = s.deck.pop();
   if (s.hand.length >= HAND_LIMIT) {
-    if (!silent) log(game, `${NAMES[side]}'s hand is full — ${defOf(card).name} burns away.`, 'hurt');
+    if (!silent) log(game, `${nameOf(game, side)}'s hand is full — ${defOf(card).name} burns away.`, 'hurt');
     return null;
   }
   s.hand.push(card);
@@ -119,39 +133,78 @@ function applyEffect(game, side, effect, sourceName) {
     case 'damageHero':
       foe.life -= effect.amount;
       me.damageDealt += effect.amount;
-      log(game, `${sourceName} scorches ${NAMES[other(side)]} for ${effect.amount}.`, side === 'player' ? 'good' : 'hurt');
+      log(game, `${sourceName} scorches ${nameOf(game, other(side))} for ${effect.amount}.`, side === 'player' ? 'good' : 'hurt');
       game.lastEvent = { kind: 'heroHit', side: other(side), amount: effect.amount };
       break;
     case 'healHero': {
-      const healed = Math.min(effect.amount, START_LIFE - me.life);
+      const healed = Math.min(effect.amount, me.maxLife - me.life);
       me.life += healed;
-      log(game, `${NAMES[side]} restore${side === 'player' ? '' : 's'} ${healed} life.`, 'good');
+      log(game, `${nameOf(game, side)} restore${side === 'player' ? '' : 's'} ${healed} life.`, 'good');
       game.lastEvent = { kind: 'heal', side, amount: healed };
       break;
     }
     case 'draw':
       for (let i = 0; i < effect.amount; i++) drawCard(game, side);
-      log(game, `${NAMES[side]} draw${side === 'player' ? '' : 's'} ${effect.amount} card${effect.amount > 1 ? 's' : ''}.`);
+      log(game, `${nameOf(game, side)} draw${side === 'player' ? '' : 's'} ${effect.amount} card${effect.amount > 1 ? 's' : ''}.`);
       break;
     case 'damageBoard': {
       const hit = foe.board.length;
-      for (const c of foe.board) c.hp -= effect.amount;
-      log(game, `${sourceName} washes over ${hit} rival creature${hit === 1 ? '' : 's'} for ${effect.amount}.`, side === 'player' ? 'good' : 'hurt');
+      let warded = 0;
+      for (const c of foe.board) if (damageCreature(c, effect.amount) === 0 && effect.amount > 0) warded++;
+      log(game, `${sourceName} washes over ${hit} rival creature${hit === 1 ? '' : 's'} for ${effect.amount}${warded ? ` (${warded} Ward${warded > 1 ? 's' : ''} pop)` : ''}.`, side === 'player' ? 'good' : 'hurt');
       sweepDead(game);
+      break;
+    }
+    case 'healBoard': {
+      let mended = 0;
+      for (const c of me.board) {
+        const healed = Math.min(effect.amount, c.maxHp - c.hp);
+        c.hp += healed; mended += healed;
+      }
+      log(game, `${nameOf(game, side)}'s creatures mend ${mended} health.`, 'good');
+      break;
+    }
+    case 'summon': {
+      if (me.board.length < BOARD_LIMIT) {
+        const token = instantiate(effect.defId);
+        token.justPlayed = true;
+        me.board.push(token);
+        log(game, `${sourceName} summons ${defOf(token).name} (${token.atk}/${token.hp}).`, side === 'player' ? 'good' : 'foe');
+      }
       break;
     }
     case 'buffBoard':
       for (const c of me.board) { c.atk += effect.atk; c.hp += effect.hp; c.maxHp += effect.hp; }
-      log(game, `${NAMES[side]}'s creatures gain +${effect.atk}/+${effect.hp}.`, 'good');
+      log(game, `${nameOf(game, side)}'s creatures gain +${effect.atk}/+${effect.hp}.`, 'good');
       break;
     case 'gainEnergy':
       me.energy += effect.amount;
-      log(game, `${NAMES[side]} gain${side === 'player' ? '' : 's'} ${effect.amount} energy.`, 'good');
+      log(game, `${nameOf(game, side)} gain${side === 'player' ? '' : 's'} ${effect.amount} energy.`, 'good');
       break;
     default:
       break;
   }
   checkWinner(game);
+}
+
+// Deal damage to a creature, honouring Ward: a shielded creature takes 0
+// from the first damage instance and the shield pops. Returns damage dealt.
+export function damageCreature(inst, amount) {
+  if (amount <= 0) return 0;
+  if (inst.ward) { inst.ward = false; return 0; }
+  inst.hp -= amount;
+  return amount;
+}
+
+// Lifesteal: restore life to `side` for damage its creature just dealt.
+function lifesteal(game, side, attacker, dealt) {
+  if (dealt <= 0 || !hasKeyword(attacker, 'lifesteal')) return;
+  const me = game[side];
+  const healed = Math.min(dealt, me.maxLife - me.life);
+  if (healed > 0) {
+    me.life += healed;
+    log(game, `${defOf(attacker).name} drinks deep — ${nameOf(game, side)} restore${side === 'player' ? '' : 's'} ${healed} life.`, 'good');
+  }
 }
 
 export function sweepDead(game) {
@@ -169,8 +222,8 @@ export function checkWinner(game) {
   if (game.winner) {
     game.phase = game.winner === 'player' ? 'win' : 'loss';
     log(game, game.winner === 'player'
-      ? 'The Ashen Courtier bows, applauding through the smoke. You win!'
-      : 'The candles gutter out. The Courtier keeps the gilded cup.', 'end');
+      ? `${nameOf(game, 'ai')} bows, applauding through the smoke. You win!`
+      : `The candles gutter out. ${game.rival.short} keeps the gilded cup.`, 'end');
   }
   return game.winner;
 }
@@ -200,9 +253,9 @@ export function playCard(game, side, index) {
     inst.exhausted = !def.keywords.includes('rush');
     inst.justPlayed = true;
     me.board.push(inst);
-    log(game, `${NAMES[side]} play${side === 'player' ? '' : 's'} ${def.name} (${inst.atk}/${inst.hp}).`, side === 'player' ? 'good' : 'foe');
+    log(game, `${nameOf(game, side)} play${side === 'player' ? '' : 's'} ${def.name} (${inst.atk}/${inst.hp}).`, side === 'player' ? 'good' : 'foe');
   } else {
-    log(game, `${NAMES[side]} cast${side === 'player' ? '' : 's'} ${def.name}.`, side === 'player' ? 'good' : 'foe');
+    log(game, `${nameOf(game, side)} cast${side === 'player' ? '' : 's'} ${def.name}.`, side === 'player' ? 'good' : 'foe');
   }
   game.lastEvent = { kind: 'play', side, uid: inst.uid, defId: def.id };
   applyEffect(game, side, def.effect, def.name);
@@ -240,15 +293,19 @@ export function attack(game, side, attackerUid, target) {
     if (!legal.hero) return undoAttack(attacker, 'A Guard creature blocks the way!');
     foe.life -= attacker.atk;
     me.damageDealt += attacker.atk;
-    log(game, `${defOf(attacker).name} strikes ${NAMES[other(side)]} for ${attacker.atk}.`, side === 'player' ? 'good' : 'hurt');
+    lifesteal(game, side, attacker, attacker.atk);
+    log(game, `${defOf(attacker).name} strikes ${nameOf(game, other(side))} for ${attacker.atk}.`, side === 'player' ? 'good' : 'hurt');
     game.lastEvent = { kind: 'heroHit', side: other(side), amount: attacker.atk, uid: attacker.uid };
   } else {
     const defender = foe.board.find((c) => c.uid === target.uid);
     if (!defender) return undoAttack(attacker, 'No such defender.');
     if (!legal.creatures.some((c) => c.uid === defender.uid)) return undoAttack(attacker, 'A Guard creature blocks the way!');
-    defender.hp -= attacker.atk;
-    attacker.hp -= defender.atk;
-    log(game, `${defOf(attacker).name} (${attacker.atk}/${attacker.hp}) clashes with ${defOf(defender).name} (${defender.atk}/${defender.hp}).`, 'clash');
+    const dealt = damageCreature(defender, attacker.atk);
+    const back = damageCreature(attacker, defender.atk);
+    lifesteal(game, side, attacker, dealt);
+    if (hasKeyword(defender, 'lifesteal')) lifesteal(game, other(side), defender, back);
+    const wardNote = (dealt === 0 && attacker.atk > 0) || (back === 0 && defender.atk > 0) ? ' A Ward pops!' : '';
+    log(game, `${defOf(attacker).name} (${attacker.atk}/${attacker.hp}) clashes with ${defOf(defender).name} (${defender.atk}/${defender.hp}).${wardNote}`, 'clash');
     game.lastEvent = { kind: 'clash', side, uid: attacker.uid, targetUid: defender.uid, amount: attacker.atk, back: defender.atk };
   }
   sweepDead(game);
@@ -269,7 +326,7 @@ export function startTurn(game, side) {
   s.energy = s.maxEnergy;
   for (const c of s.board) { c.exhausted = false; c.justPlayed = false; }
   drawCard(game, side);
-  log(game, `— ${NAMES[side]}'s turn · ${s.energy} energy —`, 'turn');
+  log(game, `— ${nameOf(game, side)}'s turn · ${s.energy} energy —`, 'turn');
 }
 
 export function endTurn(game, side) {

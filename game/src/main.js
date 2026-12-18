@@ -1,5 +1,7 @@
-// Gilded Ember — entry point. Wires the pure engine (engine.js) and the
-// Courtier's brain (ai.js) to the DOM table (render.js), mouse and keyboard.
+// Gilded Ember — entry point. Wires the pure engine (engine.js), the rival
+// ladder (rivals.js) and the AI personalities (ai.js) to the DOM table
+// (render.js): rival/deck pickers, the 34-card collection, the daily duel,
+// and campaign progress in localStorage. Mouse and keyboard throughout.
 // The AI turn is stepped with pauses so every play and attack can be watched;
 // ?shot=start|play|win|loss&seed=N freezes a deterministic tableau instead.
 
@@ -8,13 +10,29 @@ import { chooseAttack, choosePlay } from './ai.js';
 import { floatNumber, render, spawnEmbers } from './render.js';
 import { shotState } from './shots.js';
 import { isMuted, setMuted, sfx } from './audio.js';
+import { dailyDuel } from './rivals.js';
+
+// Campaign progress (candles lit per rival, W/L record) persists locally.
+const PROGRESS_KEY = 'gilded-ember-progress-v1';
+function loadProgress() {
+  try { return JSON.parse(localStorage.getItem(PROGRESS_KEY)) ?? { beaten: {}, wins: 0, losses: 0 }; }
+  catch { return { beaten: {}, wins: 0, losses: 0 }; }
+}
+const progress = loadProgress();
+function saveProgress() {
+  try { localStorage.setItem(PROGRESS_KEY, JSON.stringify(progress)); } catch { /* private mode */ }
+}
 
 const params = new URLSearchParams(location.search);
 const seedParam = Number(params.get('seed'));
 let seed = Number.isFinite(seedParam) && seedParam > 0 ? seedParam : Math.floor(Math.random() * 1e9) + 1;
 
 let game;
-let ui = { selectedUid: null, aiThinking: false, hint: null, shakeUid: null };
+let ui = {
+  selectedUid: null, aiThinking: false, hint: null, shakeUid: null,
+  rivalId: 'courtier', deckId: 'balanced', view: 'title', filter: 'all', progress,
+};
+let resultRecorded = false;
 let toastTimer = null;
 
 function toast(message) {
@@ -27,11 +45,20 @@ function toast(message) {
 
 function draw() { render(game, ui); }
 
-function newDuel(nextSeed) {
+function newDuel(nextSeed, opts = {}) {
   seed = nextSeed ?? Math.floor(Math.random() * 1e9) + 1;
-  game = createGame(seed);
-  ui = { selectedUid: null, aiThinking: false, hint: null, shakeUid: null };
+  game = createGame(seed, { rivalId: ui.rivalId, deckId: ui.deckId, ...opts });
+  ui.selectedUid = null; ui.aiThinking = false; ui.hint = null; ui.shakeUid = null;
+  resultRecorded = false;
   draw();
+}
+
+function recordResult() {
+  if (resultRecorded || !game.winner) return;
+  resultRecorded = true;
+  if (game.winner === 'player') { progress.wins++; progress.beaten[game.rival.id] = true; }
+  else progress.losses++;
+  saveProgress();
 }
 
 function startDuel() {
@@ -67,6 +94,7 @@ function afterAction(event) {
   }
   if (game.phase === 'win') sfx.win();
   if (game.phase === 'loss') sfx.loss();
+  recordResult();
   for (const side of ['player', 'ai']) for (const c of game[side].board) c.justPlayed = false;
 }
 
@@ -122,6 +150,7 @@ async function runAiTurn() {
     await sleep(640);
   }
   ui.aiThinking = false;
+  recordResult();
   if (!game.winner) {
     endTurn(game, 'ai');
     sfx.turn();
@@ -144,6 +173,23 @@ document.addEventListener('click', (event) => {
   if (!el) return;
   const action = el.dataset.action;
   if (action === 'start') { sfx.flip(); startDuel(); return; }
+  if (action === 'rival' && game.phase === 'title') {
+    ui.rivalId = el.dataset.id; sfx.flip(); newDuel(seed); return;
+  }
+  if (action === 'deck' && game.phase === 'title') {
+    ui.deckId = el.dataset.id; sfx.flip(); newDuel(seed); return;
+  }
+  if (action === 'collection') { ui.view = 'collection'; sfx.flip(); draw(); return; }
+  if (action === 'back') { ui.view = 'title'; sfx.flip(); draw(); return; }
+  if (action === 'filter') { ui.filter = el.dataset.id; sfx.flip(); draw(); return; }
+  if (action === 'daily') {
+    const daily = dailyDuel();
+    ui.rivalId = daily.rivalId;
+    sfx.flip();
+    newDuel(daily.seed, { daily: true });
+    toast(`Daily Duel — same seed and rival for everyone today.`);
+    return;
+  }
   if (game.phase !== 'play' || ui.aiThinking) return;
   if (action === 'hand-card') { tryPlay(Number(el.dataset.index)); return; }
   if (action === 'attack-hero') { tryAttack({ hero: true }); return; }
@@ -169,7 +215,7 @@ document.addEventListener('click', (event) => {
 });
 
 document.getElementById('end-turn').addEventListener('click', endPlayerTurn);
-document.getElementById('restart').addEventListener('click', () => { sfx.flip(); newDuel(); toast('A fresh shuffle. Begin when ready.'); });
+document.getElementById('restart').addEventListener('click', () => { sfx.flip(); ui.view = 'title'; newDuel(); toast('A fresh shuffle. Begin when ready.'); });
 document.getElementById('mute').addEventListener('click', (e) => {
   setMuted(!isMuted());
   e.currentTarget.textContent = isMuted() ? '♪ Muted (M)' : '♪ Sound (M)';
@@ -190,12 +236,19 @@ document.addEventListener('keydown', (event) => {
 });
 
 // Boot: a frozen screenshot tableau, or a fresh duel on the title screen.
+// ?rival=vex&deck=ember-rush preselects the ladder rung and deck.
 spawnEmbers();
+if (params.get('rival')) ui.rivalId = params.get('rival');
+if (params.get('deck')) ui.deckId = params.get('deck');
+if (params.get('view') === 'collection') ui.view = 'collection';
 const shot = params.get('shot');
 const frozen = shot ? shotState(shot, seed) : null;
 if (frozen) {
   game = frozen.game;
   ui.selectedUid = frozen.selectedUid;
+  ui.rivalId = game.rival.id;
+  ui.deckId = game.deckId;
+  if (frozen.progress) ui.progress = frozen.progress;
   draw();
 } else {
   newDuel(seed);
